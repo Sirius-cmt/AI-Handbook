@@ -23,6 +23,7 @@
       '<a class="brand" href="#/">' + H.sprite('robot', 3) + '<span class="brand-title">从 0 到 Sam Altman</span><span class="brand-sub">像素 AI 手册</span></a>' +
       '<nav class="nav" aria-label="主导航">' +
       navLink('#/map', 'map', '地图') +
+      navLink('#/notes', 'book2', '笔记' + (H.noteCount() ? '<span class="nav-count">' + H.noteCount() + '</span>' : '')) +
       navLink('#/tools', 'sliders', '工具箱') +
       navLink('#/badges', 'trophy', '徽章') +
       navLink('#/sources', 'list', '来源') +
@@ -52,6 +53,7 @@
   }
 
   function route() {
+    flushNote();
     closeModal();
     const hash = location.hash || '#/';
     const seg = hash.replace(/^#\/?/, '').split('/');
@@ -61,6 +63,7 @@
       case 'map': html = V.map(); break;
       case 'p': html = V.part(seg[1]); break;
       case 'c': html = V.chapter(seg[1]); break;
+      case 'notes': html = V.notes(notesSort); break;
       case 'tools': html = V.tools(); break;
       case 'badges': html = V.badges(); break;
       case 'sources': html = V.sources(); break;
@@ -74,6 +77,11 @@
     mountWidgets(appEl());
     renderTopbar();
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    if (pendingNoteFocus) {
+      const id = pendingNoteFocus;
+      pendingNoteFocus = null;
+      focusNote(id);
+    }
   }
 
   // ---------- 关卡内交互 ----------
@@ -186,6 +194,192 @@
     } else fallback();
   }
 
+  // ---------- 笔记本 ----------
+  let noteTimer = null;
+  let pendingNoteFocus = null;
+  let notesSort = 'chapter';
+
+  function noteInput() { return document.getElementById('note-input'); }
+
+  function refreshNoteUi(id) {
+    const meta = H.noteMeta(id);
+    const st = document.getElementById('note-status');
+    if (st) st.textContent = V.noteStatusText(meta);
+    const tag = document.getElementById('note-tag');
+    if (tag) {
+      tag.textContent = meta ? '有笔记 ↓' : '记笔记 ↓';
+      tag.className = 'tag ' + (meta ? 'green' : '');
+    }
+  }
+
+  function saveNote(id, manual) {
+    const input = noteInput();
+    if (!input || !id) return;
+    const r = H.setNote(id, input.value);
+    if (!r.saved) {
+      const st = document.getElementById('note-status');
+      if (st) st.textContent = '没存上：浏览器不让写入本地存储。';
+      H.toast('保存失败：浏览器不让写入本地存储（可能是无痕模式或空间已满）');
+      return;
+    }
+    refreshNoteUi(id);
+    if (manual) {
+      H.toast(!r.changed ? (r.empty ? '这一关还没有笔记' : '笔记没有变化') : (r.empty ? '笔记已清空' : '笔记已保存'));
+    }
+  }
+
+  function stopNoteTimer() {
+    if (noteTimer) { window.clearTimeout(noteTimer); noteTimer = null; }
+  }
+  function scheduleNoteSave(input) {
+    const id = chapterIdFrom(input);
+    if (!id) return;
+    const st = document.getElementById('note-status');
+    if (st) st.textContent = '正在输入…停下就会自动保存';
+    stopNoteTimer();
+    noteTimer = window.setTimeout(function () { noteTimer = null; saveNote(id, false); }, 700);
+  }
+  // 离开这一页或关掉标签页前，把还没到时间的自动保存立刻写进去
+  function flushNote() {
+    stopNoteTimer();
+    const input = noteInput();
+    if (!input) return;
+    const id = chapterIdFrom(input);
+    if (id) H.setNote(id, input.value);
+  }
+
+  function insertNoteTpl(btn) {
+    const input = noteInput();
+    if (!input) return;
+    const tpl = btn.dataset.tpl || '';
+    const start = input.selectionStart;
+    const end = input.selectionEnd;
+    const before = input.value.slice(0, start);
+    const after = input.value.slice(end);
+    if (tpl && before.slice(-tpl.length) === tpl) {
+      H.toast('这一行已经加过这个模板了');
+      input.focus();
+      return;
+    }
+    const ins = (before.length && !/\n$/.test(before) ? '\n' : '') + tpl;
+    input.value = before + ins + after;
+    const pos = before.length + ins.length;
+    input.focus();
+    input.setSelectionRange(pos, pos);
+    scheduleNoteSave(input);
+  }
+
+  function clearNote() {
+    const input = noteInput();
+    const id = input && chapterIdFrom(input);
+    if (!id) return;
+    if (!input.value.trim()) { H.toast('这一关还没有笔记'); return; }
+    if (!window.confirm('清空这一关的笔记？清空后无法恢复。')) return;
+    stopNoteTimer();
+    input.value = '';
+    saveNote(id, true);
+    input.focus();
+  }
+
+  function scrollToEl(el, behavior) {
+    const bar = document.querySelector('.topbar');
+    const offset = (bar ? bar.getBoundingClientRect().height : 0) + 12;
+    const y = el.getBoundingClientRect().top + window.scrollY - offset;
+    window.scrollTo({ top: Math.max(0, y), behavior: behavior || scrollBehavior() });
+  }
+  function focusNote(id) {
+    const input = noteInput();
+    if (!input || chapterIdFrom(input) !== id) return;
+    scrollToEl(input, 'instant');
+    input.focus({ preventScroll: true });
+  }
+
+  // 局部刷新，保留筛选框的内容和滚动位置
+  function refreshNotesList() {
+    const box = document.getElementById('notes-list');
+    if (!box) return;
+    const f = document.getElementById('notes-filter');
+    box.innerHTML = V.notesList(f ? f.value : '', notesSort);
+    const st = document.getElementById('notes-stats');
+    if (st) st.innerHTML = V.notesStats();
+  }
+
+  function showNotesMd(text) {
+    const ta = document.getElementById('notes-md');
+    if (!ta) return;
+    ta.hidden = false;
+    ta.value = text;
+    ta.focus();
+    ta.select();
+    H.toast('浏览器不让自动操作，已选中内容，按 ⌘/Ctrl + C 复制');
+  }
+
+  function copyText(text, okMsg) {
+    const fallback = function () {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      document.body.removeChild(ta);
+      if (ok) H.toast(okMsg); else showNotesMd(text);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { H.toast(okMsg); }, fallback);
+    } else fallback();
+  }
+
+  function downloadText(filename, text) {
+    try {
+      const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+      return true;
+    } catch (e) { return false; }
+  }
+
+  function notesAction(action, el) {
+    if (action === 'notes-export') {
+      const n = H.noteList().length;
+      if (!n) { H.toast('还没有笔记可以导出'); return; }
+      const md = H.notesMarkdown();
+      const name = 'ai-handbook-notes-' + H.fmtDateTime(new Date()).slice(0, 10) + '.md';
+      if (downloadText(name, md)) H.toast('已导出 ' + n + ' 篇笔记：' + name);
+      else showNotesMd(md);
+      return;
+    }
+    if (action === 'notes-copy') {
+      const n = H.noteList().length;
+      if (!n) { H.toast('还没有笔记可以复制'); return; }
+      copyText(H.notesMarkdown(), '已复制 ' + n + ' 篇笔记（Markdown）');
+      return;
+    }
+    const id = el.dataset.id;
+    const c = H.chapterById[id];
+    if (!c) return;
+    if (action === 'note-delete') {
+      if (!H.noteMeta(id)) { H.toast('这一关已经没有笔记了'); refreshNotesList(); return; }
+      if (!window.confirm('删除「' + c.title + '」这一关的笔记？删除后无法恢复。')) return;
+      const r = H.setNote(id, '');
+      if (!r.saved) { H.toast('删除失败：浏览器不让写入本地存储'); return; }
+      H.toast('笔记已删除');
+      refreshNotesList();
+    } else if (action === 'note-edit') {
+      if (location.hash === '#/c/' + id) { closeModal(); focusNote(id); }
+      else { pendingNoteFocus = id; location.hash = '#/c/' + id; }
+    }
+  }
+
   // ---------- 搜索 ----------
   let lastFocus = null;
   function openSearch() {
@@ -224,17 +418,28 @@
       return;
     }
     const res = H.search(query);
-    if (!res.length) {
+    const notes = H.searchNotes(query);
+    if (!res.length && !notes.length) {
       box.innerHTML = '<div class="empty">没有找到「' + H.esc(query) + '」。试试换个说法，或用英文术语（如 embedding、prompt）。</div>';
       return;
     }
-    box.innerHTML = res.map(function (r) {
+    const notesHtml = notes.map(function (n) {
+      const snip = n.pos >= 0 ? H.snippet({ text: n.text, blurb: '' }, query.toLowerCase(), n.pos) : H.esc(n.text.slice(0, 90));
+      return '<a class="result" href="#/c/' + n.id + '" data-close-modal data-note-jump="' + n.id + '">' +
+        '<div class="r-crumb">我的笔记 · ' + H.partLabel(n.c.part) + ' · 第 ' + n.c.no + ' 关</div>' +
+        '<div class="r-title">' + H.esc(n.c.title) + '</div>' +
+        '<div class="r-snip">' + snip + '</div></a>';
+    }).join('');
+    const resHtml = res.map(function (r) {
       const it = r.item;
       return '<a class="result" href="#/c/' + it.id + '" data-close-modal>' +
         '<div class="r-crumb">' + H.partLabel(H.partById[H.chapterById[it.id].part.id]) + ' · ' + H.esc(it.part) + ' · 第 ' + it.no + ' 关</div>' +
         '<div class="r-title">' + H.esc(it.title) + '</div>' +
         '<div class="r-snip">' + H.snippet(it, query.toLowerCase(), r.pos) + '</div></a>';
     }).join('');
+    box.innerHTML =
+      (notesHtml ? '<div class="result-group">我的笔记（' + notes.length + '）</div>' + notesHtml : '') +
+      (resHtml ? '<div class="result-group">关卡（' + res.length + '）</div>' + resHtml : '');
   }
 
   // ---------- 设置 ----------
@@ -253,7 +458,7 @@
         H.toast('导入失败：' + e.message);
       }
     } else if (action === 'reset') {
-      if (window.confirm('确定要清空全部学习进度吗？此操作无法撤销。')) {
+      if (window.confirm('确定要清空全部学习进度吗？笔记会保留。此操作无法撤销。')) {
         H.resetProgress();
         H.toast('进度已重置');
         route();
@@ -271,11 +476,17 @@
     if (t === modalEl()) { closeModal(); return; }
 
     const link = t.closest('a[href^="#/"]');
+    if (link) pendingNoteFocus = link.dataset.noteJump || null;
     if (link && link.getAttribute('href') === (location.hash || '#/')) {
       e.preventDefault();
       closeModal();
       window.scrollTo({ top: 0, behavior: scrollBehavior() });
       H.toast('已经在这一页，已回到顶部');
+      if (pendingNoteFocus) {
+        const id = pendingNoteFocus;
+        pendingNoteFocus = null;
+        focusNote(id);
+      }
       return;
     }
 
@@ -296,7 +507,23 @@
     if (scroll) {
       const target = document.getElementById(scroll.dataset.scroll);
       if (!target) { H.toast('这一页没有这个工具'); return; }
-      target.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
+      scrollToEl(target);
+      if (scroll.dataset.scroll === 'note') {
+        const input = noteInput();
+        if (input) input.focus({ preventScroll: true });
+      }
+      return;
+    }
+
+    const sortBtn = t.closest('#notes-sort button[data-sort]');
+    if (sortBtn) {
+      if (sortBtn.dataset.sort === notesSort) { H.toast('已经是这个排序'); return; }
+      notesSort = sortBtn.dataset.sort;
+      document.querySelectorAll('#notes-sort button').forEach(function (b) {
+        b.setAttribute('aria-pressed', b === sortBtn ? 'true' : 'false');
+      });
+      refreshNotesList();
+      H.toast(notesSort === 'time' ? '按最近更新排序' : '按手册章节排序');
       return;
     }
 
@@ -320,7 +547,16 @@
       else if (a === 'search') openSearch();
       else if (a === 'close-modal') closeModal();
       else if (a === 'export' || a === 'import' || a === 'reset') settingsAction(a);
+      else if (a === 'note-save') { stopNoteTimer(); saveNote(chapterIdFrom(noteInput()), true); }
+      else if (a === 'note-clear') clearNote();
+      else if (a === 'note-tpl') insertNoteTpl(act);
+      else if (a === 'notes-export' || a === 'notes-copy' || a === 'note-delete' || a === 'note-edit') notesAction(a, act);
     }
+  });
+
+  document.addEventListener('input', function (e) {
+    if (e.target.id === 'note-input') scheduleNoteSave(e.target);
+    else if (e.target.id === 'notes-filter') refreshNotesList();
   });
 
   document.addEventListener('change', function (e) {
@@ -353,12 +589,19 @@
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') { closeModal(); return; }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openSearch(); return; }
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && e.target && e.target.id === 'note-input') {
+      e.preventDefault();
+      stopNoteTimer();
+      saveNote(chapterIdFrom(e.target), true);
+      return;
+    }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (isTextEntry(e.target) || !modalEl().hidden) return;
 
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     if (k === '/') { e.preventDefault(); openSearch(); return; }
     if (k === 'm') { e.preventDefault(); go('#/map', '冒险地图'); return; }
+    if (k === 'n') { e.preventDefault(); go('#/notes', '笔记本'); return; }
 
     const art = document.querySelector('article.chapter');
     if (!art) {
@@ -379,6 +622,9 @@
   H.load();
   renderFooter();
   H.on('progress', renderTopbar);
+  H.on('note', renderTopbar);
+  window.addEventListener('beforeunload', flushNote);
+  window.addEventListener('pagehide', flushNote);
   window.addEventListener('hashchange', route);
   route();
 })();

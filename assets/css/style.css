@@ -655,6 +655,60 @@ h4 { font-size: 24px; color: var(--cyan); }
 .check-group { margin-bottom: 14px; }
 .check-group h4 { margin: 0 0 6px; }
 
+/* ---------- 笔记本 ---------- */
+.note-tpl { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.note-input,
+.notes-md {
+  width: 100%;
+  font: inherit;
+  line-height: 1.7;
+  color: var(--ink);
+  background: var(--code-bg);
+  border: 3px solid var(--line-strong);
+  padding: 10px 12px;
+  resize: vertical;
+}
+.note-input { min-height: 150px; }
+.note-input:focus, .notes-md:focus { border-color: var(--gold); }
+.note-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: space-between; margin-top: 10px; }
+.note-actions { display: flex; gap: 8px; margin-left: auto; }
+.nav-count {
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.4;
+  background: var(--gold);
+  color: #1b1400;
+  padding: 0 5px;
+}
+.notes-toolbar { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-top: 14px; }
+.notes-toolbar input[type="text"] {
+  flex: 1 1 220px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--code-bg);
+  border: 3px solid var(--line-strong);
+  padding: 6px 10px;
+}
+.notes-toolbar input[type="text"]:focus { border-color: var(--gold); }
+.notes-md { margin-top: 12px; font-family: var(--mono); font-size: 13px; }
+.note-card { border: 3px solid var(--line); background: var(--raised); padding: 12px 14px; margin-top: 12px; }
+.nc-head { display: flex; gap: 10px; flex-wrap: wrap; align-items: baseline; justify-content: space-between; }
+.nc-title { font-family: var(--px); font-size: 22px; -webkit-font-smoothing: none; color: var(--ink); text-decoration: none; line-height: 1.3; }
+.nc-title:hover { color: var(--gold); }
+.nc-time { font-size: 0.82em; color: var(--ink-3); }
+.nc-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; margin: 8px 0 10px; max-height: 20em; overflow: auto; color: var(--ink); }
+.nc-text mark { background: var(--gold); color: #1b1400; padding: 0 2px; }
+.nc-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.result-group {
+  font-family: var(--px-sm);
+  font-size: 20px;
+  -webkit-font-smoothing: none;
+  color: var(--ink-3);
+  padding: 10px 10px 2px;
+  border-bottom: 2px dashed var(--line);
+  margin-bottom: 4px;
+}
+
 /* ---------- 资料来源 ---------- */
 .source { display: grid; grid-template-columns: 1fr; gap: 6px; padding: 12px 0; border-bottom: 2px dashed var(--line); }
 .source:last-child { border-bottom: 0; }

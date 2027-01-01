@@ -47,7 +47,7 @@
   function defaultState() {
     return {
       v: 1, read: {}, quiz: {}, mission: {}, badges: {},
-      streak: { days: 0, last: null }, font: 'sans', tools: {}, last: null, checklist: {},
+      streak: { days: 0, last: null }, font: 'sans', tools: {}, last: null, checklist: {}, notes: {},
     };
   }
   let state = defaultState();
@@ -63,11 +63,13 @@
     if (!state.streak || typeof state.streak !== 'object') state.streak = { days: 0, last: null };
     if (!state.tools) state.tools = {};
     if (!state.checklist) state.checklist = {};
+    sanitizeNotes();
     document.documentElement.dataset.font = state.font || 'sans';
   };
 
+  // 返回是否写入成功（无痕模式、存储已满时会失败，调用方需要知道）
   H.save = function () {
-    try { window.localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* 无痕模式等场景下静默失败 */ }
+    try { window.localStorage.setItem(KEY, JSON.stringify(state)); return true; } catch (e) { return false; }
   };
   H.state = function () { return state; };
 
@@ -225,10 +227,13 @@
     return c[key];
   };
 
+  // 重置只清学习进度；笔记是用户自己写的内容，不跟着清
   H.resetProgress = function () {
     const font = state.font;
+    const notes = state.notes;
     state = defaultState();
     state.font = font;
+    state.notes = notes;
     H.save();
     H.emit('progress', { id: null });
   };
@@ -238,10 +243,87 @@
   H.importProgress = function (text) {
     const d = JSON.parse(text);
     if (!d || typeof d !== 'object' || !d.read) throw new Error('不是有效的进度文件');
+    const notes = state.notes;
     state = Object.assign(defaultState(), d);
+    // 旧版备份里没有笔记字段时，保留现在的笔记
+    if (!d.notes || typeof d.notes !== 'object') state.notes = notes;
+    sanitizeNotes();
     H.save();
     document.documentElement.dataset.font = state.font || 'sans';
     H.emit('progress', { id: null });
+    H.emit('note', { id: null });
+  };
+
+  // ---------- 笔记本 ----------
+  function sanitizeNotes() {
+    if (!state.notes || typeof state.notes !== 'object') state.notes = {};
+    Object.keys(state.notes).forEach(function (k) {
+      const n = state.notes[k];
+      if (!H.chapterById[k] || !n || typeof n.t !== 'string' || !n.t.trim()) delete state.notes[k];
+    });
+  }
+  function noteChars(t) { return String(t || '').replace(/\s/g, '').length; }
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  H.fmtDateTime = function (d) {
+    return dateStr(d) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  };
+  H.noteChars = noteChars;
+  H.note = function (id) {
+    const n = state.notes[id];
+    return n && typeof n.t === 'string' ? n.t : '';
+  };
+  H.noteMeta = function (id) {
+    const n = state.notes[id];
+    if (!n || typeof n.t !== 'string' || !n.t.trim()) return null;
+    return { u: n.u || 0, chars: noteChars(n.t) };
+  };
+  H.noteCount = function () { return H.noteList().length; };
+  // 按手册顺序返回所有非空笔记
+  H.noteList = function () {
+    return H.chapters.filter(function (c) { return !!H.noteMeta(c.id); }).map(function (c) {
+      const n = state.notes[c.id];
+      return { id: c.id, c: c, text: n.t, u: n.u || 0, chars: noteChars(n.t) };
+    });
+  };
+  // 保存一关的笔记。空文本等于删除。返回 { changed, empty, saved }
+  H.setNote = function (id, text) {
+    if (!H.chapterById[id]) return { changed: false, empty: true, saved: false };
+    const t = String(text == null ? '' : text).replace(/\r\n?/g, '\n');
+    const prev = state.notes[id];
+    if (t === (prev && typeof prev.t === 'string' ? prev.t : '')) {
+      return { changed: false, empty: !t.trim(), saved: true };
+    }
+    if (!t.trim()) delete state.notes[id];
+    else state.notes[id] = { t: t, u: Date.now() };
+    touchStreak();
+    const saved = H.save();
+    H.emit('note', { id: id });
+    if (saved) H.checkBadges();
+    return { changed: true, empty: !t.trim(), saved: saved };
+  };
+  H.searchNotes = function (q) {
+    const query = String(q || '').trim().toLowerCase();
+    if (!query) return [];
+    return H.noteList().map(function (n) {
+      const pos = n.text.toLowerCase().indexOf(query);
+      const inTitle = n.c.title.toLowerCase().indexOf(query) >= 0;
+      return pos >= 0 || inTitle ? { id: n.id, c: n.c, text: n.text, pos: pos } : null;
+    }).filter(Boolean).slice(0, 8);
+  };
+  // 全部笔记导出成一份 Markdown
+  H.notesMarkdown = function () {
+    const list = H.noteList();
+    const lines = ['# 从 0 到 Sam Altman · 我的笔记', '', '导出时间：' + H.fmtDateTime(new Date()) + ' · 共 ' + list.length + ' 篇', ''];
+    let part = null;
+    list.forEach(function (n) {
+      if (!part || part.id !== n.c.part.id) {
+        part = n.c.part;
+        lines.push('## ' + (H.partFull ? H.partFull(part) : part.title), '');
+      }
+      lines.push('### 第 ' + n.c.no + ' 关 ' + n.c.title, '', '> 更新于 ' + H.fmtDateTime(new Date(n.u)) + ' · 关卡：#/c/' + n.id, '', n.text, '');
+    });
+    if (!list.length) lines.push('（还没有笔记）', '');
+    return lines.join('\n');
   };
 
   // ---------- 徽章 ----------
@@ -258,6 +340,8 @@
     partBadge('p5', '智能体训练师', '完成第五部分「行动」', 'robot'),
     partBadge('p6', '上线工程师', '完成第六部分「上线」', 'rocket'),
     partBadge('p7', '登顶者', '完成第七部分「登顶」', 'crown'),
+    { id: 'note-1', name: '第一页笔记', desc: '写下第一篇笔记', sprite: 'book2', test: function () { return H.noteCount() >= 1; } },
+    { id: 'note-5', name: '笔记达人', desc: '给 5 个不同的关卡写笔记', sprite: 'book2', test: function () { return H.noteCount() >= 5; } },
     { id: 'tool-explorer', name: '工具探险家', desc: '试用 3 个不同的互动工具', sprite: 'sliders', test: function () { return Object.keys(state.tools).length >= 3; } },
     { id: 'streak-3', name: '三天连击', desc: '连续学习 3 天', sprite: 'flame', test: function () { return state.streak.days >= 3; } },
     { id: 'streak-7', name: '一周不断', desc: '连续学习 7 天', sprite: 'flame', test: function () { return state.streak.days >= 7; } },

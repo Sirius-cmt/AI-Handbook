@@ -46,6 +46,7 @@
       '<div class="stat"><div class="s-label">已通关</div><div class="s-value">' + tp.done + ' / ' + tp.total + '</div><div class="s-note">' + tp.pct + '%</div></div>' +
       '<div class="stat"><div class="s-label">连续学习</div><div class="s-value">' + H.state().streak.days + ' 天</div><div class="s-note">每天学一点</div></div>' +
       '<div class="stat"><div class="s-label">徽章</div><div class="s-value">' + earned.length + ' / ' + H.badges.length + '</div><div class="s-note"><a href="#/badges">查看全部</a></div></div>' +
+      '<div class="stat"><div class="s-label">笔记</div><div class="s-value">' + H.noteCount() + ' 篇</div><div class="s-note"><a href="#/notes">打开笔记本</a></div></div>' +
       '</div>';
 
     const cta = next
@@ -223,6 +224,19 @@
 
     const widget = c.widget ? '<div id="widget" class="widget-mount" data-widget="' + c.widget + '"></div>' : '';
 
+    const noteText = H.note(id);
+    const noteMeta = H.noteMeta(id);
+    const noteSection =
+      '<section id="note"><h2>我的笔记</h2>' +
+      '<p class="mini-note">用自己的话写一两句，比抄十句有用。笔记只存在这台电脑的这个浏览器里，会随进度一起导出。</p>' +
+      '<div class="note-tpl" role="group" aria-label="插入笔记模板">' +
+      NOTE_TPLS.map(function (t) { return '<button type="button" class="btn small" data-action="note-tpl" data-tpl="' + H.esc(t[1]) + '">' + H.esc(t[0]) + '</button>'; }).join('') +
+      '</div>' +
+      '<textarea id="note-input" class="note-input" rows="7" aria-label="本关笔记" placeholder="例如：这一关我记住了……；我还没弄懂……；我打算动手做……">' + H.esc(noteText) + '</textarea>' +
+      '<div class="note-bar"><span id="note-status" class="mini-note" aria-live="polite">' + noteStatusText(noteMeta) + '</span>' +
+      '<div class="note-actions"><button type="button" class="btn small primary" data-action="note-save">保存笔记</button>' +
+      '<button type="button" class="btn small" data-action="note-clear">清空</button></div></div></section>';
+
     const read = H.state().read[id];
     const foot =
       '<div class="reward-box" id="reward-box">' + H.sp('coin', 3) +
@@ -242,14 +256,27 @@
       '<h1>' + H.esc(c.title) + '</h1>' +
       '<div class="chapter-meta"><span class="tag ' + (st === 'done' ? 'green' : st === 'reading' ? 'gold' : '') + '" id="chapter-status">' + H.statusGlyph(st) + ' ' + H.statusText(st) + '</span>' +
       '<span class="tag">约 ' + c.minutes + ' 分钟</span><span class="tag cyan">最多 +' + c.xpMax + ' XP</span>' +
-      (c.widget ? '<button type="button" class="tag gold" data-scroll="widget" style="cursor:pointer">含互动工具 ↓</button>' : '') + '</div></header>' +
+      (c.widget ? '<button type="button" class="tag gold" data-scroll="widget" style="cursor:pointer">含互动工具 ↓</button>' : '') +
+      '<button type="button" class="tag ' + (noteMeta ? 'green' : '') + '" id="note-tag" data-scroll="note" style="cursor:pointer">' + (noteMeta ? '有笔记 ↓' : '记笔记 ↓') + '</button></div></header>' +
       goals +
       '<div class="prose">' + c.body + '</div>' +
       widget +
-      terms + quiz + mission + furtherHtml + foot +
+      terms + quiz + mission + noteSection + furtherHtml + foot +
       '</article></div>'
     );
   };
+
+  const NOTE_TPLS = [
+    ['＋复述', '用自己的话复述：'],
+    ['＋疑问', '我还没弄懂：'],
+    ['＋待办', '我打算动手做：'],
+  ];
+  function noteStatusText(meta) {
+    return meta
+      ? '已保存 · ' + H.fmtDateTime(new Date(meta.u)) + ' · ' + meta.chars + ' 字'
+      : '还没写。停下打字会自动保存，也可以按 ⌘/Ctrl + Enter。';
+  }
+  V.noteStatusText = noteStatusText;
 
   function quizResultText(c, answered) {
     const total = (c.quiz || []).length;
@@ -278,6 +305,87 @@
     );
   };
 
+  // ---------- 笔记本 ----------
+  function markText(text, q) {
+    if (!q) return H.esc(text);
+    const lower = text.toLowerCase();
+    let out = '';
+    let i = 0;
+    let pos;
+    while ((pos = lower.indexOf(q, i)) >= 0) {
+      out += H.esc(text.slice(i, pos)) + '<mark>' + H.esc(text.slice(pos, pos + q.length)) + '</mark>';
+      i = pos + q.length;
+    }
+    return out + H.esc(text.slice(i));
+  }
+
+  function noteCard(n, q) {
+    const p = n.c.part;
+    return '<article class="note-card" data-note="' + n.id + '">' +
+      '<div class="nc-head"><a class="nc-title" href="#/c/' + n.id + '">' + H.partLabel(p) + ' · 第 ' + n.c.no + ' 关 · ' + H.esc(n.c.title) + '</a>' +
+      '<span class="nc-time">更新于 ' + H.fmtDateTime(new Date(n.u)) + ' · ' + n.chars + ' 字</span></div>' +
+      '<div class="nc-text">' + markText(n.text, q) + '</div>' +
+      '<div class="nc-actions"><button type="button" class="btn small" data-action="note-edit" data-id="' + n.id + '">编辑</button>' +
+      '<a class="btn small" href="#/c/' + n.id + '">打开关卡</a>' +
+      '<button type="button" class="btn small" data-action="note-delete" data-id="' + n.id + '">删除</button></div></article>';
+  }
+
+  // 只渲染列表部分；筛选和排序时由 app.js 局部刷新，不动输入框
+  V.notesList = function (q, sort) {
+    const query = String(q || '').trim().toLowerCase();
+    let list = H.noteList();
+    if (query) {
+      list = list.filter(function (n) {
+        return n.text.toLowerCase().indexOf(query) >= 0 || n.c.title.toLowerCase().indexOf(query) >= 0;
+      });
+    }
+    if (!list.length) {
+      if (query) return '<div class="card" style="margin-top:16px"><div class="empty">没有包含「' + H.esc(query) + '」的笔记。</div></div>';
+      const next = H.nextChapter() || H.chapters[0];
+      return '<div class="card" style="margin-top:16px"><div class="empty">还没有笔记。</div>' +
+        '<p style="text-align:center">打开任意一关，拉到「我的笔记」写第一篇。</p>' +
+        '<div class="btn-row" style="justify-content:center"><a class="btn primary" href="#/c/' + next.id + '">去「' + H.esc(next.title) + '」写笔记</a></div></div>';
+    }
+    if (sort === 'time') {
+      return '<div class="card" style="margin-top:16px">' + list.slice().sort(function (a, b) { return b.u - a.u; }).map(function (n) { return noteCard(n, query); }).join('') + '</div>';
+    }
+    return H.parts.map(function (p) {
+      const items = list.filter(function (n) { return n.c.part.id === p.id; });
+      if (!items.length) return '';
+      return '<section class="card" style="margin-top:16px"><div class="card-title">' + H.sp(p.sprite, 2) + H.partFull(p) + '</div>' +
+        items.map(function (n) { return noteCard(n, query); }).join('') + '</section>';
+    }).join('');
+  };
+
+  V.notesStats = function () {
+    const list = H.noteList();
+    const chars = list.reduce(function (sum, n) { return sum + n.chars; }, 0);
+    const latest = list.reduce(function (m, n) { return Math.max(m, n.u); }, 0);
+    return (
+      '<div class="stat-row">' +
+      '<div class="stat"><div class="s-label">笔记</div><div class="s-value">' + list.length + ' 篇</div><div class="s-note">共 ' + H.chapters.length + ' 关</div></div>' +
+      '<div class="stat"><div class="s-label">总字数</div><div class="s-value">' + chars + '</div><div class="s-note">不含空格</div></div>' +
+      '<div class="stat"><div class="s-label">最近更新</div><div class="s-value" style="font-size:22px">' + (latest ? H.fmtDateTime(new Date(latest)).slice(0, 10) : '—') + '</div><div class="s-note">' + (latest ? H.fmtDateTime(new Date(latest)).slice(11) + ' · ' : '') + '自动保存</div></div>' +
+      '</div>'
+    );
+  };
+
+  V.notes = function (sort) {
+    return (
+      '<div class="wrap" style="max-width:none"><h1>笔记本</h1>' +
+      '<p class="lead" style="color:var(--ink-2)">你在各关写的笔记都在这里。笔记和进度一样，只保存在这台电脑的这个浏览器里；换电脑或清浏览器数据前，记得导出一份。</p>' +
+      '<div id="notes-stats">' + V.notesStats() + '</div>' +
+      '<div class="card" style="margin-top:16px"><div class="btn-row">' +
+      '<button type="button" class="btn primary" data-action="notes-export">导出为 Markdown 文件</button>' +
+      '<button type="button" class="btn" data-action="notes-copy">复制全部</button>' +
+      '<a class="btn" href="#/settings">备份进度（含笔记）</a></div>' +
+      '<textarea id="notes-md" class="notes-md" rows="8" readonly hidden aria-label="笔记的 Markdown 内容" placeholder="导出或复制失败时，笔记内容会出现在这里，可以全选后手动复制"></textarea>' +
+      '<div class="notes-toolbar"><input type="text" id="notes-filter" placeholder="筛选笔记（内容或关卡名）…" autocomplete="off" aria-label="筛选笔记">' +
+      '<div class="seg" id="notes-sort" role="group" aria-label="排序方式"><button type="button" data-sort="chapter" aria-pressed="' + (sort !== 'time') + '">按章节</button><button type="button" data-sort="time" aria-pressed="' + (sort === 'time') + '">按时间</button></div></div></div>' +
+      '<div id="notes-list">' + V.notesList('', sort === 'time' ? 'time' : 'chapter') + '</div></div>'
+    );
+  };
+
   // ---------- 徽章 ----------
   V.badges = function () {
     const earned = H.badges.filter(function (b) { return H.badgeEarned(b.id); }).length;
@@ -300,12 +408,12 @@
       '<p class="mini-note">「像素字」用 Ark Pixel 像素字体显示正文，更有游戏味；长时间阅读建议用「标准」或「大字」。</p>' +
       '<div class="seg" id="font-seg">' + seg + '</div></section>' +
       '<section class="card"><div class="card-title">' + H.sp('coin', 2) + '进度备份</div>' +
-      '<p class="mini-note">进度只保存在这台电脑的这个浏览器里。换电脑或清浏览器数据前，先导出一份。</p>' +
+      '<p class="mini-note">进度和笔记只保存在这台电脑的这个浏览器里。换电脑或清浏览器数据前，先导出一份。「重置进度」会清空学习记录，但不会删笔记。</p>' +
       '<div class="btn-row"><button type="button" class="btn" data-action="export">导出进度</button><button type="button" class="btn" data-action="import">导入进度</button><button type="button" class="btn" data-action="reset">重置进度</button></div>' +
       '<textarea id="progress-io" rows="6" style="width:100%;margin-top:12px;font-family:var(--mono);font-size:13px;background:var(--code-bg);color:var(--ink);border:3px solid var(--line-strong);padding:8px" placeholder="导出后内容会出现在这里；导入时把备份粘贴到这里再点「导入进度」"></textarea></section>' +
       '<section class="card"><div class="card-title">' + H.sp('bolt', 2) + '键盘快捷键</div>' +
-      '<p><span class="kbd">/</span> 或 <span class="kbd">⌘/Ctrl K</span> 搜索　<span class="kbd">[</span> 上一关　<span class="kbd">]</span> 下一关　<span class="kbd">M</span> 地图　<span class="kbd">Esc</span> 关闭弹窗</p>' +
-      '<p class="mini-note">点过按钮或复选框之后快捷键照样能用；在输入框里打字时不生效。按了没反应会有一句提示。</p></section>' +
+      '<p><span class="kbd">/</span> 或 <span class="kbd">⌘/Ctrl K</span> 搜索　<span class="kbd">[</span> 上一关　<span class="kbd">]</span> 下一关　<span class="kbd">M</span> 地图　<span class="kbd">N</span> 笔记本　<span class="kbd">Esc</span> 关闭弹窗</p>' +
+      '<p class="mini-note">点过按钮或复选框之后快捷键照样能用；在输入框里打字时不生效。按了没反应会有一句提示。在笔记框里按 <span class="kbd">⌘/Ctrl</span> + <span class="kbd">Enter</span> 立即保存。</p></section>' +
       '</div>'
     );
   };
